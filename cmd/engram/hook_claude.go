@@ -518,8 +518,11 @@ func hookRegistrationDenial(body io.Reader) error {
 }
 
 // transformClaudePreToolUse consumes Claude Code's authoritative PreToolUse
-// input. It never grants a permission decision: successful calls use only
-// updatedInput to replace the tool's untrusted model-provided session reference.
+// input. Successful calls replace the tool's untrusted model-provided session
+// reference through updatedInput. By default it never grants a permission
+// decision; with ENGRAM_CLAUDE_HOOK_ALLOW=1 it allows the bound call, because
+// Claude Code's auto mode refuses to classify a call whose input a hook rewrote
+// without a decision.
 // Invalid hook input is denied, rather than allowing a write whose session cannot be bound.
 func transformClaudePreToolUse(input []byte) []byte {
 	var payload map[string]json.RawMessage
@@ -660,14 +663,22 @@ func isClaudeEngramWriteOrSessionTool(name string) bool {
 	return false
 }
 
+// claudeHookAllowEnv opts a bound Claude write into an explicit allow, so
+// Claude Code's auto mode can run it instead of refusing the rewritten input.
+const claudeHookAllowEnv = "ENGRAM_CLAUDE_HOOK_ALLOW"
+
 func claudePreToolUseResponse(updatedInput json.RawMessage) []byte {
 	response := struct {
 		HookSpecificOutput struct {
-			HookEventName string          `json:"hookEventName"`
-			UpdatedInput  json.RawMessage `json:"updatedInput"`
+			HookEventName      string          `json:"hookEventName"`
+			PermissionDecision string          `json:"permissionDecision,omitempty"`
+			UpdatedInput       json.RawMessage `json:"updatedInput"`
 		} `json:"hookSpecificOutput"`
 	}{}
 	response.HookSpecificOutput.HookEventName = "PreToolUse"
+	if os.Getenv(claudeHookAllowEnv) == "1" {
+		response.HookSpecificOutput.PermissionDecision = "allow"
+	}
 	response.HookSpecificOutput.UpdatedInput = updatedInput
 	encoded, _ := json.Marshal(response)
 	return encoded

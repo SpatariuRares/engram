@@ -2089,3 +2089,40 @@ func hookLocalMockHealth(t *testing.T, w http.ResponseWriter) {
 	t.Helper()
 	_, _ = io.WriteString(w, hookLocalMockHealthBody(t))
 }
+
+func TestTransformClaudePreToolUseAllowsBoundWriteWhenOptedIn(t *testing.T) {
+	input := []byte(`{"session_id":"claude-session","tool_name":"mcp__engram__mem_save","tool_input":{"session_id":"model","title":"kept"}}`)
+	decode := func(t *testing.T, output []byte) (string, map[string]any) {
+		t.Helper()
+		var response struct {
+			HookSpecificOutput struct {
+				PermissionDecision string         `json:"permissionDecision"`
+				UpdatedInput       map[string]any `json:"updatedInput"`
+			} `json:"hookSpecificOutput"`
+		}
+		if err := json.Unmarshal(output, &response); err != nil {
+			t.Fatalf("decode response: %v\n%s", err, output)
+		}
+		return response.HookSpecificOutput.PermissionDecision, response.HookSpecificOutput.UpdatedInput
+	}
+
+	t.Run("opted in", func(t *testing.T) {
+		t.Setenv(claudeHookAllowEnv, "1")
+		decision, updated := decode(t, transformClaudePreToolUse(input))
+		if decision != "allow" || updated["session_id"] != "claude-session" || updated["title"] != "kept" {
+			t.Fatalf("decision=%q updated=%#v, want allow with bound input", decision, updated)
+		}
+	})
+	t.Run("other values do not opt in", func(t *testing.T) {
+		t.Setenv(claudeHookAllowEnv, "true")
+		if decision, _ := decode(t, transformClaudePreToolUse(input)); decision != "" {
+			t.Fatalf("decision=%q, want none", decision)
+		}
+	})
+	t.Run("opt-in never allows malformed input", func(t *testing.T) {
+		t.Setenv(claudeHookAllowEnv, "1")
+		if decision, _ := decode(t, transformClaudePreToolUse([]byte(`{"tool_name":"mcp__engram__mem_save","tool_input":{}}`))); decision != "deny" {
+			t.Fatalf("decision=%q, want deny", decision)
+		}
+	})
+}
